@@ -1,5 +1,6 @@
 import datetime
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -10,7 +11,7 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from app_config import apps, config
+from app_config import apps, config, save_config, show_error_window
 from testIS.ui import TestISUI
 
 
@@ -185,6 +186,61 @@ def check_dirs(all_checks, failures):
     compare_dirs(dir_IS_data, dir_compareto_data, all_checks, failures)
 
 
+def check_dlls(all_checks, failures):
+    header = "Checking dll files"
+    print(header)
+    all_checks.write(f"{header}\n")
+
+    dlls_IS = {
+        f: os.path.getsize(os.path.join(config["dir_IS"], f))
+        for f in os.listdir(config["dir_IS"])
+        if f.lower().endswith(".dll")
+        and os.path.isfile(os.path.join(config["dir_IS"], f))
+    }
+
+    dlls_compareto = {
+        f: os.path.getsize(os.path.join(config["dir_compareto"], f))
+        for f in os.listdir(config["dir_compareto"])
+        if f.lower().endswith(".dll")
+        and os.path.isfile(os.path.join(config["dir_compareto"], f))
+    }
+
+    mismatches = []
+
+    for dll, size in dlls_IS.items():
+        if dll not in dlls_compareto:
+            mismatches.append(f"{dll} - Missing in comparison directory")
+        elif dlls_compareto[dll] != size:
+            mismatches.append(
+                f"{dll} - Size mismatch (IS: {size} bytes, Compare: {dlls_compareto[dll]} bytes)"
+            )
+
+    for dll in dlls_compareto:
+        if dll not in dlls_IS:
+            mismatches.append(f"{dll} - Extra file in comparison directory")
+
+    if mismatches:
+        fail_header = "dll files - directory comparison: FAILED"
+        print(fail_header)
+        all_checks.write(f"{fail_header}\n")
+        failures.write(f"{fail_header}\n")
+
+        for mismatch in mismatches:
+            message = f"dll files - file comparison: FAILED - {mismatch}"
+            print(message)
+            all_checks.write(f"{message}\n")
+            failures.write(f"{message}\n")
+    else:
+        message = "all dll match"
+        print(message)
+        all_checks.write(f"{message}\n")
+
+    print()
+    all_checks.write("\n")
+    all_checks.flush()
+    failures.flush()
+
+
 def main(ui):
     log_files = create_log_files()
     if not log_files:
@@ -197,6 +253,7 @@ def main(ui):
         ui.create_output_window()
         check_apps(all_checks, failures)
         check_dirs(all_checks, failures)
+        check_dlls(all_checks, failures)
     finally:
         all_checks.close()
         failures.close()
@@ -205,8 +262,29 @@ def main(ui):
     print("\nAll checks complete!")
 
 
+def launch_license_test():
+    root_dir = Path(__file__).resolve().parents[1]
+
+    # Persist current UI settings so the separate license-test process uses them.
+    save_config()
+
+    try:
+        if getattr(sys, "frozen", False):
+            # Single-exe build: relaunch ourselves in license-test mode.
+            subprocess.Popen([sys.executable, "--license"])
+        else:
+            main_script = root_dir / "main.py"
+            subprocess.Popen([sys.executable, str(main_script), "--license"])
+    except Exception as error:
+        show_error_window(
+            "Test license",
+            f"Could not start the license test.\n\n"
+            f"Error: {type(error).__name__}: {error}",
+        )
+
+
 def start_app():
-    app_ui = TestISUI(config, lambda: main(app_ui))
+    app_ui = TestISUI(config, lambda: main(app_ui), launch_license_test)
     app_ui.start()
 
 

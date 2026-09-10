@@ -52,7 +52,7 @@ def login_to_app(process_id, config, timeout=30):
     login_window = wait_for_login_window(process_id, timeout)
 
     try:
-        print("Selecting database...")
+        print(f"Selecting database '{config['database']}'...")
         select_database(login_window, config["database"])
         print("Database selection step finished")
     except Exception as e:
@@ -137,13 +137,13 @@ def select_database(parent_hwnd, database_name):
         raise RuntimeError("Could not find label 'Database:'")
 
     field = find_field_on_label_row(parent_hwnd, label)
-    if field:
-        select_combo_value(field, database_name)
-        if get_window_text(field):
-            return
+    if not field:
+        raise RuntimeError("Could not find the database dropdown")
 
-    click_database_dropdown(parent_hwnd, label)
-    select_first_dropdown_item(label)
+    if not select_combo_value(field, database_name):
+        raise RuntimeError(
+            f"Database '{database_name}' was not found in the Planner dropdown"
+        )
 
 
 def find_field_on_label_row(parent_hwnd, label):
@@ -396,7 +396,7 @@ def select_combo_value(hwnd, text):
 
     if exact_index != -1:
         user32.SendMessageW(hwnd, CB_SETCURSEL, exact_index, 0)
-        return
+        return True
 
     select_result = user32.SendMessageW(
         hwnd,
@@ -406,9 +406,9 @@ def select_combo_value(hwnd, text):
     )
 
     if select_result != -1:
-        return
+        return True
 
-    select_first_combo_item(hwnd)
+    return False
 
 
 def select_first_combo_item(hwnd):

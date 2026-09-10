@@ -6,6 +6,8 @@ import sys
 import tkinter as tk
 from tkinter import filedialog
 
+from app_config import save_config
+
 
 class TextRedirector:
     def __init__(self, text_widget):
@@ -21,9 +23,10 @@ class TextRedirector:
 
 
 class TestISUI:
-    def __init__(self, config, run_tests):
+    def __init__(self, config, run_tests, run_license):
         self.config = config
         self.run_tests = run_tests
+        self.run_license = run_license
 
         self.window = tk.Tk()
         self.window.geometry()
@@ -37,6 +40,7 @@ class TestISUI:
         self.dir_compareto_entry = None
         self.dir_logs_entry = None
         self.run_btn = None
+        self.license_btn = None
         self.check_all_btn = None
         self.failures_btn = None
 
@@ -139,10 +143,20 @@ class TestISUI:
             run_frame,
             bg="#4CAF50",
             fg="white",
-            text="Run Tests",
+            text="Check files",
             command=self.run_tests,
         )
         self.run_btn.pack(side=tk.LEFT, padx=10)
+
+        license_frame = tk.Frame(self.window)
+        license_frame.pack(pady=(10, 0))
+
+        self.license_btn = tk.Button(
+            license_frame,
+            text="Test license",
+            command=self.run_license,
+        )
+        self.license_btn.pack()
 
         logs_frame = tk.Frame(self.window)
         logs_frame.pack(pady=10)
@@ -221,6 +235,7 @@ class TestISUI:
             entry.config(bg="white")
             error_label.config(text="", fg="red")
             self.config[config_key] = path
+            save_config()
 
         self.check_all_entries()
 
@@ -237,6 +252,7 @@ class TestISUI:
             self.version_entry.config(bg="white")
             self.version_error.config(text="")
             self.config["tb_version"] = version
+            save_config()
 
         self.check_all_entries()
 
@@ -248,6 +264,7 @@ class TestISUI:
             self.date_entry.config(bg="white")
             self.date_error.config(text="")
             self.config["install_date"] = install_date
+            save_config()
         except ValueError:
             self.date_entry.config(bg="#ffcccc")
             self.date_error.config(text="Use format DD-MM-YYYY")

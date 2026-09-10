@@ -87,4 +87,47 @@ def reload_config():
     return config, apps
 
 
+def save_config():
+    """Write the current in-memory config back to app_config.json.
+
+    The flat config dict is folded back into the file's original section
+    structure so values edited in the UI persist and are picked up by the
+    separate license-test process.
+    """
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as file:
+            raw_config = json.load(file)
+    except Exception as error:
+        show_error_window(
+            "Configuration error",
+            "Could not read app_config.json to save changes.\n\n"
+            f"File: {CONFIG_FILE}\n"
+            f"Error: {type(error).__name__}: {error}",
+        )
+        return
+
+    for section in raw_config.values():
+        if not isinstance(section, dict):
+            continue
+        for key in section:
+            if key == "apps":
+                section[key] = list(apps)
+            elif key in config:
+                value = config[key]
+                if isinstance(value, datetime.date):
+                    value = value.strftime("%Y-%m-%d")
+                section[key] = value
+
+    try:
+        with open(CONFIG_FILE, "w", encoding="utf-8") as file:
+            json.dump(raw_config, file, indent=2)
+    except Exception as error:
+        show_error_window(
+            "Configuration error",
+            "Could not save changes to app_config.json.\n\n"
+            f"File: {CONFIG_FILE}\n"
+            f"Error: {type(error).__name__}: {error}",
+        )
+
+
 reload_config()
