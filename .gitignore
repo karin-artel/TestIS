@@ -13,3 +13,12 @@ dist/
 .env
 .venv/
 venv/
+
+# Non-code / local files (not part of the app's logic; README is kept tracked)
+.agents/
+.git/
+build.ps1
+CLAUDE.md
+PROJECT_SUMMARY.md
+tries.py
+build_planner.py
