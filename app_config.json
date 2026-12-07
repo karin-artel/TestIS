@@ -1,12 +1,5 @@
 {
-  "general": {
-    "dir_IS": "c:\\Toolbox AP4361_20260112\\",
-    "dir_logs": "c:\\logs\\",
-    "tb_version": "4.3.6",
-    "install_date": "2026-07-29"
-  },
   "testIS": {
-    "dir_compareto": "c:\\",
     "apps": [
       "ActiveUsers.exe",
       "BAR.exe",

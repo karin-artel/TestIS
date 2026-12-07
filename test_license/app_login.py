@@ -10,11 +10,31 @@ EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPAR
 EnumChildProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
 WM_SETTEXT = 0x000C
+WM_CHAR = 0x0102
+WM_COMMAND = 0x0111
 BM_CLICK = 0x00F5
+CB_GETCOUNT = 0x0146
+CB_GETCURSEL = 0x0147
+CB_GETLBTEXT = 0x0148
+CB_GETLBTEXTLEN = 0x0149
 CB_SELECTSTRING = 0x014D
 CB_FINDSTRINGEXACT = 0x0158
 CB_SETCURSEL = 0x014E
 CB_SHOWDROPDOWN = 0x014F
+CB_ERR = -1
+CBN_SELCHANGE = 1
+CBN_SELENDOK = 9
+CBN_CLOSEUP = 8
+VK_HOME = 0x24
+VK_DOWN = 0x28
+VK_ESCAPE = 0x1B
+VK_END = 0x23
+VK_TAB = 0x09
+VK_SHIFT = 0x10
+GA_ROOT = 2
+INPUT_KEYBOARD = 1
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
 SW_RESTORE = 9
 CF_UNICODETEXT = 13
 GMEM_MOVEABLE = 0x0002
@@ -28,6 +48,17 @@ user32.SendMessageW.argtypes = [
 user32.SendMessageW.restype = wintypes.LPARAM
 user32.SetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
 user32.SetWindowTextW.restype = wintypes.BOOL
+user32.PostMessageW.argtypes = [
+    wintypes.HWND,
+    wintypes.UINT,
+    wintypes.WPARAM,
+    wintypes.LPARAM,
+]
+user32.PostMessageW.restype = wintypes.BOOL
+user32.GetParent.argtypes = [wintypes.HWND]
+user32.GetParent.restype = wintypes.HWND
+user32.GetDlgCtrlID.argtypes = [wintypes.HWND]
+user32.GetDlgCtrlID.restype = ctypes.c_int
 user32.SetFocus.argtypes = [wintypes.HWND]
 user32.SetFocus.restype = wintypes.HWND
 user32.OpenClipboard.argtypes = [wintypes.HWND]
@@ -48,16 +79,69 @@ kernel32.GlobalUnlock.restype = wintypes.BOOL
 FIELD_ROW_TOLERANCE = 14
 
 
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", wintypes.WORD),
+        ("wScan", wintypes.WORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
+
+
+class GUITHREADINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hwndActive", wintypes.HWND),
+        ("hwndFocus", wintypes.HWND),
+        ("hwndCapture", wintypes.HWND),
+        ("hwndMenuOwner", wintypes.HWND),
+        ("hwndMoveSize", wintypes.HWND),
+        ("hwndCaret", wintypes.HWND),
+        ("rcCaret", wintypes.RECT),
+    ]
+
+
+user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+user32.SendInput.restype = wintypes.UINT
+user32.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(GUITHREADINFO)]
+user32.GetGUIThreadInfo.restype = wintypes.BOOL
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+user32.AttachThreadInput.restype = wintypes.BOOL
+user32.IsChild.argtypes = [wintypes.HWND, wintypes.HWND]
+user32.IsChild.restype = wintypes.BOOL
+
+
 def login_to_app(process_id, config, timeout=30):
     login_window = wait_for_login_window(process_id, timeout)
 
-    try:
-        print(f"Selecting database '{config['database']}'...")
-        select_database(login_window, config["database"])
-        print("Database selection step finished")
-    except Exception as e:
-        print(f"Could not select database automatically: {e}")
+    database_name = config["database"]
+    print(f"Typing database '{database_name}'...")
+    type_database(login_window, database_name)
 
+    # Selecting a database can make Planner rebuild or re-show the dialog.
     login_window = wait_for_login_window(process_id, 5)
     print("Filling login name...")
     set_text_field_by_label(login_window, "Login name:", config["login_name"])
@@ -68,14 +152,20 @@ def login_to_app(process_id, config, timeout=30):
     print("Login submitted")
 
 
-def close_login_popup_if_present(process_id, timeout=10):
+def get_login_error(process_id, timeout=10):
+    """Return the text of a login error / validation popup, or None.
+
+    A refused login (bad license, empty database, wrong password, ...) raises a
+    message box; its text is the reason. A successful login shows no popup, so
+    None means the login was accepted. The popup is dismissed with OK either way.
+    """
     popup = wait_for_popup_window(process_id, timeout)
     if not popup:
-        return False
+        return None
 
-    print(f"Login popup: {get_popup_text(popup)}")
+    error_text = get_popup_text(popup).strip()
     click_button(popup, "OK")
-    return True
+    return error_text or "login failed (popup with no message)"
 
 
 def wait_for_popup_window(process_id, timeout=10):
@@ -131,59 +221,86 @@ def get_popup_text(parent_hwnd):
     return " ".join(text_parts)
 
 
-def select_database(parent_hwnd, database_name):
+def type_database(parent_hwnd, database_name):
+    """Type ``database_name`` into the login dialog's "Database:" field.
+
+    Planner's database field is an editable WinForms combo that doesn't answer
+    the Win32 combo messages, so instead of picking from the list we type the
+    name in, the same way the login name and password are filled.
+    """
     label = find_child_by_text(parent_hwnd, "Database:")
     if not label:
-        raise RuntimeError("Could not find label 'Database:'")
-
-    field = find_field_on_label_row(parent_hwnd, label)
-    if not field:
-        raise RuntimeError("Could not find the database dropdown")
-
-    if not select_combo_value(field, database_name):
         raise RuntimeError(
-            f"Database '{database_name}' was not found in the Planner dropdown"
+            "Could not find label 'Database:' in the login window. "
+            f"Available controls: {describe_child_windows(parent_hwnd)}"
         )
 
+    field = find_database_combo(parent_hwnd, label)
+    if not field:
+        raise RuntimeError(
+            "Could not find the database field next to 'Database:'. "
+            f"Available controls: {describe_child_windows(parent_hwnd)}"
+        )
 
-def find_field_on_label_row(parent_hwnd, label):
+    # Type it the way a person does: give the field keyboard focus without
+    # clicking it (a click opens the list, and the list then overrides what
+    # we type), select whatever is there, and type the name with real
+    # keystrokes. Whatever the dropdown suggests while typing is ignored.
+    if not focus_control(field):
+        # Fall back to the keyboard: focus Login name, then Shift+Tab back.
+        login_field = find_text_field_by_label(parent_hwnd, "Login name:")
+        click_window_center(login_field)
+        time.sleep(0.2)
+        press_key_combo(VK_SHIFT, VK_TAB)
+        time.sleep(0.2)
+
+    if not control_has_focus(field):
+        raise RuntimeError(
+            "Could not put the keyboard focus in the Database field, so the "
+            "database name was not typed."
+        )
+
+    press_key(VK_HOME)
+    press_key_combo(VK_SHIFT, VK_END)
+    type_text(database_name)
+    time.sleep(0.3)
+
+    print(f"Typed database name '{database_name}' into the Database field.")
+
+
+def find_database_combo(parent_hwnd, label):
+    """Find the dropdown on the same row as the "Database:" label."""
     label_rect = get_window_rect(label)
-    parent_rect = get_window_rect(parent_hwnd)
-    candidates = []
+    combos = []
+    others = []
 
     for child in get_child_windows(parent_hwnd):
+        if child == label or not user32.IsWindowVisible(child):
+            continue
+
         rect = get_window_rect(child)
-        width = rect[2] - rect[0]
-        height = rect[3] - rect[1]
         same_row_distance = abs(vertical_center(rect) - vertical_center(label_rect))
-        right_of_label = rect[0] >= label_rect[2]
-        in_input_area = rect[2] < parent_rect[0] + ((parent_rect[2] - parent_rect[0]) * 0.75)
+        if same_row_distance > FIELD_ROW_TOLERANCE or rect[0] < label_rect[2]:
+            continue
 
-        if same_row_distance <= FIELD_ROW_TOLERANCE and right_of_label and in_input_area:
-            if width >= 100 and 14 <= height <= 35 and not get_window_text(child):
-                candidates.append((same_row_distance, rect[0], child))
+        class_name = get_class_name(child).lower()
+        if "combo" in class_name:
+            # Skip the edit/list parts inside a combo; we want the combo itself.
+            parent = user32.GetParent(child)
+            if parent and "combo" in get_class_name(parent).lower():
+                continue
+            combos.append((same_row_distance, rect[0], child))
+        elif "button" not in class_name and "static" not in class_name:
+            width = rect[2] - rect[0]
+            height = rect[3] - rect[1]
+            if width >= 100 and 14 <= height <= 35:
+                others.append((same_row_distance, rect[0], child))
 
+    candidates = combos or others
     if not candidates:
         return None
 
-    _, _, field = sorted(candidates, key=lambda item: (item[0], item[1]))[0]
-    return field
-
-
-def click_database_dropdown(parent_hwnd, label):
-    label_rect = get_window_rect(label)
-    parent_rect = get_window_rect(parent_hwnd)
-
-    x = parent_rect[0] + int((parent_rect[2] - parent_rect[0]) * 0.64)
-    y = vertical_center(label_rect)
-    click_at(x, y)
-
-
-def select_first_dropdown_item(label):
-    time.sleep(0.2)
-    left, top, right, bottom = get_window_rect(label)
-    click_at(right + 90, bottom + 12)
-    time.sleep(0.2)
+    return sorted(candidates, key=lambda item: (item[0], item[1]))[0][2]
 
 
 def wait_for_login_window(process_id, timeout=30):
@@ -257,6 +374,14 @@ def set_field_by_label(parent_hwnd, label_text, value, select_from_list=False):
 
 
 def set_text_field_by_label(parent_hwnd, label_text, value):
+    field = find_text_field_by_label(parent_hwnd, label_text)
+    send_text(field, value)
+
+    if label_text != "Password:" and get_window_text(field) != str(value):
+        print(f"{label_text} field did not report the expected value after setting")
+
+
+def find_text_field_by_label(parent_hwnd, label_text):
     label = find_child_by_text(parent_hwnd, label_text)
     if not label:
         raise RuntimeError(f"Could not find label '{label_text}'")
@@ -285,10 +410,7 @@ def set_text_field_by_label(parent_hwnd, label_text, value):
         )
 
     _, _, field = sorted(candidates, key=lambda item: (item[0], item[1]))[0]
-    send_text(field, value)
-
-    if label_text != "Password:" and get_window_text(field) != str(value):
-        print(f"{label_text} field did not report the expected value after setting")
+    return field
 
 
 def click_button(parent_hwnd, button_text):
@@ -478,6 +600,53 @@ def set_clipboard_text(text):
             raise RuntimeError("Could not set clipboard data")
     finally:
         user32.CloseClipboard()
+
+
+def focus_control(hwnd):
+    """Give ``hwnd`` keyboard focus without clicking it. Returns True on success.
+
+    SetFocus only works for windows of our own input thread, so attach to the
+    target window's thread for the call.
+    """
+    root = user32.GetAncestor(hwnd, GA_ROOT) or hwnd
+    target_thread = user32.GetWindowThreadProcessId(hwnd, None)
+    own_thread = kernel32.GetCurrentThreadId()
+
+    attached = bool(user32.AttachThreadInput(own_thread, target_thread, True))
+    try:
+        user32.ShowWindow(root, SW_RESTORE)
+        user32.BringWindowToTop(root)
+        user32.SetForegroundWindow(root)
+        user32.SetFocus(hwnd)
+    finally:
+        if attached:
+            user32.AttachThreadInput(own_thread, target_thread, False)
+
+    time.sleep(0.2)
+    return control_has_focus(hwnd)
+
+
+def control_has_focus(hwnd):
+    """True if the keyboard focus is on ``hwnd`` or a child of it (e.g. the
+    text box inside a combo)."""
+    info = GUITHREADINFO()
+    info.cbSize = ctypes.sizeof(GUITHREADINFO)
+    thread = user32.GetWindowThreadProcessId(hwnd, None)
+    if not user32.GetGUIThreadInfo(thread, ctypes.byref(info)):
+        return False
+
+    focused = info.hwndFocus
+    return bool(focused) and (focused == hwnd or bool(user32.IsChild(hwnd, focused)))
+
+
+def type_text(text):
+    """Type ``text`` with real keystrokes (Unicode, so '_' etc. need no Shift)."""
+    for char in text:
+        for flags in (KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP):
+            event = INPUT(type=INPUT_KEYBOARD)
+            event.u.ki = KEYBDINPUT(0, ord(char), flags, 0, 0)
+            user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT))
+        time.sleep(0.03)
 
 
 def press_key(virtual_key):

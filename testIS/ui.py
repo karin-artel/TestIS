@@ -71,7 +71,7 @@ class TestISUI:
 
         self.version_entry = tk.Entry(version_frame, width=7)
         self.version_entry.pack(side=tk.LEFT, padx=0)
-        self.version_entry.insert(0, self.config["tb_version"])
+        self.version_entry.insert(0, self.config.get("tb_version", ""))
         self.version_entry.bind("<Return>", self.validate_version)
         self.version_entry.bind("<FocusOut>", self.validate_version)
 
@@ -89,7 +89,9 @@ class TestISUI:
 
         self.date_entry = tk.Entry(date_frame, width=12)
         self.date_entry.pack(side=tk.LEFT)
-        self.date_entry.insert(0, self.config["install_date"].strftime("%d-%m-%Y"))
+        install_date = self.config.get("install_date")
+        if isinstance(install_date, datetime.date):
+            self.date_entry.insert(0, install_date.strftime("%d-%m-%Y"))
         self.date_entry.bind("<Return>", self.validate_date)
         self.date_entry.bind("<FocusOut>", self.validate_date)
 
@@ -108,7 +110,7 @@ class TestISUI:
 
         entry = tk.Entry(field, width=27, bd=0)
         entry.pack(side=tk.LEFT, padx=(2, 0))
-        entry.insert(0, self.config[config_key])
+        entry.insert(0, self.config.get(config_key, ""))
 
         error_label = tk.Label(row, text="", fg="red")
         error_label.pack(anchor=tk.W)
@@ -206,7 +208,12 @@ class TestISUI:
             and not version.startswith(".")
             and not version.endswith(".")
         )
-        date_valid = True
+
+        try:
+            datetime.datetime.strptime(self.date_entry.get().strip(), "%d-%m-%Y")
+            date_valid = True
+        except ValueError:
+            date_valid = False
 
         if dir_IS_valid and dir_compareto_valid and dir_logs_valid and version_valid and date_valid:
             self.run_btn.config(state=tk.NORMAL, bg="#4CAF50")

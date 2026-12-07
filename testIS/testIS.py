@@ -268,13 +268,18 @@ def launch_license_test():
     # Persist current UI settings so the separate license-test process uses them.
     save_config()
 
+    # The installation directory is a UI-only input (not stored in app_config.json),
+    # so hand the current value to the license-test process through the environment.
+    env = os.environ.copy()
+    env["TESTIS_DIR_IS"] = config.get("dir_IS", "")
+
     try:
         if getattr(sys, "frozen", False):
             # Single-exe build: relaunch ourselves in license-test mode.
-            subprocess.Popen([sys.executable, "--license"])
+            subprocess.Popen([sys.executable, "--license"], env=env)
         else:
             main_script = root_dir / "main.py"
-            subprocess.Popen([sys.executable, str(main_script), "--license"])
+            subprocess.Popen([sys.executable, str(main_script), "--license"], env=env)
     except Exception as error:
         show_error_window(
             "Test license",

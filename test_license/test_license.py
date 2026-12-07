@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 import traceback
+from xml.sax.saxutils import escape, unescape
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -12,7 +13,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from app_config import config, reload_config, show_error_window
 from sql.restore_database import restore_database
-from test_license.app_login import close_login_popup_if_present, login_to_app
+from test_license.app_login import get_login_error, login_to_app
 from test_license.ui import LicenseTestUI
 
 
@@ -23,28 +24,93 @@ def modify_configs():
 
 
 
-def modify_databases_config():
-    source_file = os.path.join(config["dir_IS"], "ToolboxSystem", "Data", "Databases.config")
-    dest_file = os.path.join(config["dir_IS"], "ToolboxSystem", "Databases.config")
+# Used when Databases.config is already in ToolboxSystem and lacks our database
+# and the shipped template (ToolboxSystem\Data\Databases.config) is gone.
+DATABASE_ENTRY_TEMPLATE = """  <DataBase Alias="ExampleDB">
+    <add key="Type" value="Sql Server" />
+    <add key="Server" value="ExampleSqlSRV" />
+    <add key="DBName" value="ExampleDB" />
+    <add key="Trusted" value="No" />
+    <add key="RunOnVirtualMachine" value="No" />
+    <add key="Encrypted" value="No" />
+    <add key="ConnectionTimeOut" value="100" />
+    <add key="CommandTimeOut" value="70000" />
+    <add key="DefaultCommandTimeOut" value="70000" />
+    <add key="TransactionReconnects" value="1" />
+    <add key="SQLQueryReconnects" value="2" />
+    <add key="LostSignalReconnects" value="3" />
+  </DataBase>
+"""
 
-    try:
-        print(f"Reading Databases.config from '{source_file}'...")
-        with open(source_file, 'r', encoding="latin-1") as file:
+
+def modify_databases_config():
+    template_file = os.path.join(config["dir_IS"], "ToolboxSystem", "Data", "Databases.config")
+    dest_file = os.path.join(config["dir_IS"], "ToolboxSystem", "Databases.config")
+    database = config["database"]
+
+    if not os.path.exists(dest_file):
+        if not os.path.exists(template_file):
+            raise RuntimeError(
+                "Databases.config was not found in either\n"
+                f"  {dest_file}\n"
+                f"  {template_file}\n"
+                "Check the Installation directory and the install set configuration."
+            )
+
+        print(f"Reading Databases.config from '{template_file}'...")
+        with open(template_file, "r", encoding="latin-1") as file:
             content = file.read()
 
-        content = content.replace("ExampleDB", f"{config['database']}")
-        content = content.replace("ExampleSqlSRV", f"{config['server']}")
+        content = content.replace("ExampleDB", database)
+        content = content.replace("ExampleSqlSRV", config["server"])
 
-        with open(dest_file, 'w', encoding="latin-1") as file:
+        with open(dest_file, "w", encoding="latin-1") as file:
             file.write(content)
 
-        os.remove(source_file)
+        os.remove(template_file)
         print(f"Updated Databases.config and moved it to '{dest_file}'.")
+        return
 
-    except FileNotFoundError:
-        print(f"Databases.config not found at '{source_file}' - skipping")
-    except Exception as e:
-        print(f"Error modifying Databases.config: {e}")
+    print(f"Checking '{dest_file}' for database '{database}'...")
+    with open(dest_file, "r", encoding="latin-1") as file:
+        content = file.read()
+
+    db_names = re.findall(r'<add\s+key="DBName"\s+value="([^"]*)"', content, re.IGNORECASE)
+    if any(unescape(name).strip().lower() == database.strip().lower() for name in db_names):
+        print(f"Database '{database}' is already in Databases.config.")
+        return
+
+    closing = content.lower().rfind("</databases>")
+    if closing == -1:
+        raise RuntimeError(
+            f"'{dest_file}' has no closing </DataBases> tag, so the database "
+            "entry can't be added. Check the file."
+        )
+
+    entry = get_database_entry_template()
+    entry = entry.replace("ExampleDB", escape(database, {'"': "&quot;"}))
+    entry = entry.replace("ExampleSqlSRV", escape(config["server"], {'"': "&quot;"}))
+
+    content = content[:closing].rstrip() + "\n" + entry + content[closing:]
+    with open(dest_file, "w", encoding="latin-1") as file:
+        file.write(content)
+    print(f"Added database '{database}' to '{dest_file}'.")
+
+
+def get_database_entry_template():
+    """The <DataBase> block of the shipped template if it's still there,
+    otherwise the built-in copy of it."""
+    template_file = os.path.join(config["dir_IS"], "ToolboxSystem", "Data", "Databases.config")
+    if os.path.exists(template_file):
+        with open(template_file, "r", encoding="latin-1") as file:
+            match = re.search(
+                r"[ \t]*<DataBase\b.*?</DataBase>[ \t]*\n?",
+                file.read(),
+                re.IGNORECASE | re.DOTALL,
+            )
+        if match:
+            return match.group(0)
+    return DATABASE_ENTRY_TEMPLATE
 
 
 
@@ -138,10 +204,10 @@ def test_backup_login(backup_name):
         print("Logging in to Planner...")
         login_to_app(process.pid, config)
         print("Login submitted. Waiting for the result...")
-        popup_was_shown = close_login_popup_if_present(process.pid)
+        error = get_login_error(process.pid)
 
-        if popup_was_shown:
-            print(f"{backup_name}: login failed")
+        if error:
+            print(f"{backup_name}: login FAILED - {error}")
         else:
             print(f"{backup_name}: login succeeded")
 
@@ -155,6 +221,20 @@ def main(ui):
         print("Starting license test.")
         print("Loading configuration...")
         reload_config()
+
+        # The installation directory is entered in the UI, not stored in
+        # app_config.json; it is passed in from the launching process.
+        dir_IS = os.environ.get("TESTIS_DIR_IS")
+        if dir_IS:
+            config["dir_IS"] = dir_IS
+        else:
+            raise RuntimeError(
+                "No installation directory was provided. Enter the "
+                "Installation directory in the main window before running "
+                "the license test."
+            )
+
+        print(f"Using installation directory '{config['dir_IS']}'.")
         print("Configuration loaded.")
 
         print("Modifying application configuration files...")
